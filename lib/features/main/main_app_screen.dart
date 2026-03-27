@@ -6,6 +6,7 @@ import '../profile/profile_page.dart';
 import '../vault/vault_page.dart';
 import 'widgets/service_share_bottom_sheet.dart';
 import '../../theme/brand_spacing.dart';
+import '../../core/services/user_provider.dart';
 
 /// Root shell after onboarding: Vault / Activity / Profile.
 class MainAppScreen extends StatefulWidget {
@@ -68,35 +69,42 @@ class _WalletAppBar extends StatelessWidget implements PreferredSizeWidget {
       automaticallyImplyLeading: false,
       titleSpacing: BrandSpacing.md,
       title: isVault
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Welcome back,',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.45,
-                    height: 1.08,
-                    color: scheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Mr. Natnael',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.02,
-                    height: 1.25,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+          ? ListenableBuilder(
+              listenable: UserProvider.instance,
+              builder: (context, child) {
+                final name =
+                    UserProvider.instance.userInfo?.firstName ?? 'there';
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Welcome back,',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.45,
+                        height: 1.08,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.02,
+                        height: 1.25,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                );
+              },
             )
           : Text(
               tabTitles[selectedIndex],

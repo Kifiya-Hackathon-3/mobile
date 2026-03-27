@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../app/branding_assets.dart';
+import '../../../core/services/user_storage_service.dart';
 import '../../../theme/brand_colors.dart';
 import '../../../theme/brand_spacing.dart';
 
@@ -15,17 +16,27 @@ class AhaduCard extends StatefulWidget {
 }
 
 class _AhaduCardState extends State<AhaduCard> {
-  /// Demo Ahadu ID — replace with backend value when wired.
-  static const String _ahaduUuid = '7f3c9a2b-4e1d-4c8a-9b6f-2a8e4d1c0b5a';
-
-  static const String _uuidMasked =
-      '••••••••-••••-••••-••••-•••••••••••••';
+  static const String _uuidMasked = '••••••••-••••-••••-••••-•••••••••••••';
 
   bool _showId = false;
+  String? _ahaduId;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadId();
+  }
+
+  Future<void> _loadId() async {
+    final id = await UserStorageService.instance.loadRegisteredUserId();
+    if (mounted) setState(() => _ahaduId = id);
+  }
 
   void _copyAhaduId(BuildContext context) {
+    final id = _ahaduId;
+    if (id == null) return;
     HapticFeedback.lightImpact();
-    Clipboard.setData(const ClipboardData(text: _ahaduUuid));
+    Clipboard.setData(ClipboardData(text: id));
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       const SnackBar(
         behavior: SnackBarBehavior.floating,
@@ -209,7 +220,11 @@ class _AhaduCardState extends State<AhaduCard> {
                                       switchInCurve: Curves.easeOut,
                                       switchOutCurve: Curves.easeIn,
                                       child: Text(
-                                        _showId ? _ahaduUuid : _uuidMasked,
+                                        _showId
+                                            ? (_ahaduId ?? '—')
+                                            : (_ahaduId != null
+                                                ? _uuidMasked
+                                                : 'Not yet registered'),
                                         key: ValueKey(_showId),
                                         maxLines: 3,
                                         softWrap: true,
@@ -228,8 +243,9 @@ class _AhaduCardState extends State<AhaduCard> {
                                     ),
                                   ),
                                   IconButton(
-                                    onPressed: () =>
-                                        _copyAhaduId(context),
+                                    onPressed: _ahaduId != null
+                                        ? () => _copyAhaduId(context)
+                                        : null,
                                     tooltip: 'Copy Ahadu ID',
                                     visualDensity: VisualDensity.compact,
                                     padding: EdgeInsets.zero,

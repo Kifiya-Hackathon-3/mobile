@@ -5,6 +5,13 @@ import 'package:local_auth/local_auth.dart';
 import '../main/main_app_screen.dart';
 import '../../theme/brand_spacing.dart';
 import 'viewmodel/phone_verification_viewmodel.dart';
+import 'viewmodel/fayda_kyc_viewmodel.dart';
+import 'viewmodel/liveness_viewmodel.dart';
+import 'viewmodel/registration_viewmodel.dart';
+import 'fayda_webview_page.dart';
+import 'liveness_webview_page.dart';
+import '../../core/services/user_provider.dart';
+import '../../core/services/user_storage_service.dart';
 
 /// Multi-step onboarding: welcome → biometrics → liveness → password → phone → complete.
 class OnboardingFlow extends StatefulWidget {
@@ -20,6 +27,7 @@ enum _OnboardingStepKind {
   liveness,
   password,
   phone,
+  nationalId,
   complete,
 }
 
@@ -77,6 +85,13 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
           'Enter your mobile number and the code we send. This links your account and helps with recovery.',
     ),
     _OnboardingStep(
+      kind: _OnboardingStepKind.nationalId,
+      icon: Icons.badge_outlined,
+      title: 'Link your National ID',
+      body:
+          'Connect your Fayda national ID to verify your identity. Your information will be securely stored on your device.',
+    ),
+    _OnboardingStep(
       kind: _OnboardingStepKind.complete,
       icon: Icons.rocket_launch_rounded,
       title: 'You are all set',
@@ -98,21 +113,36 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   List<BiometricType> _availableBiometrics = [];
 
   final _phoneVm = PhoneVerificationViewModel();
+  final _faydaVm = FaydaKycViewModel();
+  final _livenessVm = LivenessViewModel();
+  final _registrationVm = RegistrationViewModel();
+
+  // Stores the password from the password step for use in registration
+  String _savedPassword = '';
 
   @override
   void initState() {
     super.initState();
-    _phoneVm.addListener(_onPhoneVmChanged);
+    _phoneVm.addListener(_onVmChanged);
+    _faydaVm.addListener(_onVmChanged);
+    _livenessVm.addListener(_onVmChanged);
+    _registrationVm.addListener(_onVmChanged);
   }
 
-  void _onPhoneVmChanged() {
+  void _onVmChanged() {
     if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    _phoneVm.removeListener(_onPhoneVmChanged);
+    _phoneVm.removeListener(_onVmChanged);
+    _faydaVm.removeListener(_onVmChanged);
+    _livenessVm.removeListener(_onVmChanged);
+    _registrationVm.removeListener(_onVmChanged);
     _phoneVm.dispose();
+    _faydaVm.dispose();
+    _livenessVm.dispose();
+    _registrationVm.dispose();
     _passwordController.dispose();
     _phoneController.dispose();
     _otpController.dispose();
@@ -124,6 +154,10 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   _OnboardingStepKind get _kind => _steps[_index].kind;
 
   void _goToMain() {
+    // Sync Fayda user info into the global provider before navigating
+    if (_faydaVm.userInfo != null) {
+      UserProvider.instance.set(_faydaVm.userInfo!);
+    }
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(builder: (_) => const MainAppScreen()),
       (_) => false,
@@ -140,7 +174,13 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
           _BiometricState.failed => 'Try again',
           _BiometricState.unavailable => 'Skip',
         },
-      _OnboardingStepKind.liveness => 'Submit liveness check',
+      _OnboardingStepKind.liveness => switch (_livenessVm.status) {
+          LivenessStatus.idle => 'Start liveness check',
+          LivenessStatus.running => 'In progress…',
+          LivenessStatus.passed => 'Continue',
+          LivenessStatus.failed => 'Try again',
+          LivenessStatus.skipped => 'Continue',
+        },
       _OnboardingStepKind.password => 'Submit password',
       _OnboardingStepKind.phone => switch (_phoneVm.status) {
           OtpStatus.idle => 'Send code',
@@ -153,7 +193,20 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                 ? 'Retry verification'
                 : 'Send code',
         },
-      _OnboardingStepKind.complete => 'Enter Ahadu',
+      _OnboardingStepKind.nationalId => switch (_faydaVm.status) {
+          FaydaKycStatus.idle => 'Verify with Fayda',
+          FaydaKycStatus.initiating => 'Starting…',
+          FaydaKycStatus.waitingForAuth => 'Waiting for verification…',
+          FaydaKycStatus.polling => 'Checking…',
+          FaydaKycStatus.completed => 'Continue',
+          FaydaKycStatus.failed => 'Try again',
+        },
+      _OnboardingStepKind.complete => switch (_registrationVm.status) {
+          RegistrationStatus.idle => 'Register & Enter Ahadu',
+          RegistrationStatus.loading => 'Registering…',
+          RegistrationStatus.success => 'Enter Ahadu',
+          RegistrationStatus.error => 'Retry registration',
+        },
     };
   }
 
@@ -242,11 +295,38 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       return;
     }
 
+    if (_kind == _OnboardingStepKind.liveness) {
+      if (_livenessVm.status == LivenessStatus.running) return;
+      if (_livenessVm.status == LivenessStatus.passed ||
+          _livenessVm.status == LivenessStatus.skipped) {
+        HapticFeedback.lightImpact();
+        setState(() => _index++);
+        return;
+      }
+      // idle or failed — open the WebView
+      _livenessVm.reset();
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => LivenessWebViewPage(
+            viewModel: _livenessVm,
+            onPassed: () {
+              Navigator.of(context).pop();
+              HapticFeedback.mediumImpact();
+            },
+            onFailed: () => Navigator.of(context).pop(),
+          ),
+        ),
+      );
+      return;
+    }
+
     if (_kind == _OnboardingStepKind.password) {
       if (!(_passwordKey.currentState?.validate() ?? false)) {
         HapticFeedback.selectionClick();
         return;
       }
+      // Save password for use in registration
+      _savedPassword = _passwordController.text;
     }
     if (_kind == _OnboardingStepKind.phone) {
       final vm = _phoneVm;
@@ -286,6 +366,74 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       }
       return;
     }
+
+    if (_kind == _OnboardingStepKind.nationalId) {
+      final vm = _faydaVm;
+      if (vm.status == FaydaKycStatus.initiating ||
+          vm.status == FaydaKycStatus.waitingForAuth ||
+          vm.status == FaydaKycStatus.polling) { return; }
+
+      if (vm.status == FaydaKycStatus.completed) {
+        HapticFeedback.lightImpact();
+        setState(() => _index++);
+        return;
+      }
+
+      // idle or failed — start transaction
+      vm.initTransaction().then((_) {
+        if (!mounted) return;
+        if (vm.transaction == null) return;
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => FaydaWebViewPage(
+              authorizationUrl: vm.transaction!.authorizationUrl,
+              viewModel: vm,
+              onCompleted: () {
+                Navigator.of(context).pop();
+                HapticFeedback.mediumImpact();
+              },
+              onFailed: () => Navigator.of(context).pop(),
+            ),
+          ),
+        );
+      });
+      return;
+    }
+
+    if (_kind == _OnboardingStepKind.complete) {
+      // If already registered successfully, just go to main
+      if (_registrationVm.status == RegistrationStatus.success) {
+        _goToMain();
+        return;
+      }
+      // If loading, do nothing
+      if (_registrationVm.status == RegistrationStatus.loading) return;
+      // Register now (idle or retry after error)
+      final fullName = _faydaVm.userInfo?.nameEn ??
+          (_phoneController.text.trim().isNotEmpty
+              ? _phoneController.text.trim()
+              : 'Ahadu User');
+      _registrationVm.register(
+        fullName: fullName,
+        password: _savedPassword,
+      ).then((_) async {
+        if (!mounted) return;
+        if (_registrationVm.status == RegistrationStatus.success) {
+          final userId = _registrationVm.user?.id;
+          if (userId != null && userId.isNotEmpty) {
+            await UserStorageService.instance.saveRegisteredUserId(userId);
+          }
+          final phone = _phoneController.text.trim();
+          if (phone.isNotEmpty) {
+            await UserStorageService.instance.saveRegisteredPhone(phone);
+          }
+          HapticFeedback.mediumImpact();
+          _goToMain();
+        }
+      });
+      return;
+    }
+
     HapticFeedback.lightImpact();
     if (_isLast) {
       _goToMain();
@@ -340,6 +488,97 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       return 'Face ID';
     }
     return 'Device biometrics';
+  }
+
+  Widget _buildLivenessContent(
+    ThemeData theme,
+    ColorScheme scheme,
+    _OnboardingStep step,
+    Widget iconBlock,
+    Widget titleText,
+    Widget bodyText,
+  ) {
+    final status = _livenessVm.status;
+    final passed = status == LivenessStatus.passed;
+    final failed = status == LivenessStatus.failed;
+
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: passed
+                  ? scheme.primaryContainer
+                  : failed
+                      ? scheme.errorContainer
+                      : scheme.primaryContainer.withValues(
+                          alpha: scheme.brightness == Brightness.dark
+                              ? 0.35
+                              : 0.55,
+                        ),
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(BrandSpacing.lg + BrandSpacing.sm),
+              child: Icon(
+                passed
+                    ? Icons.check_circle_rounded
+                    : failed
+                        ? Icons.error_outline_rounded
+                        : step.icon,
+                size: 56,
+                color: passed
+                    ? scheme.onPrimaryContainer
+                    : failed
+                        ? scheme.onErrorContainer
+                        : scheme.onPrimaryContainer,
+              ),
+            ),
+          ),
+        ),
+        SizedBox(height: BrandSpacing.sectionLo),
+        Text(
+          passed
+              ? 'Liveness verified'
+              : failed
+                  ? 'Liveness failed'
+                  : step.title,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.35,
+            height: 1.25,
+          ),
+        ),
+        SizedBox(height: BrandSpacing.md),
+        Text(
+          passed
+              ? 'Real-person check passed. Tap Continue to proceed.'
+              : failed
+                  ? (_livenessVm.result?.message ??
+                      'Check failed. Tap "Try again".')
+                  : step.body,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: scheme.onSurfaceVariant,
+            height: 1.5,
+          ),
+        ),
+        if (passed && _livenessVm.result?.score != null) ...[
+          SizedBox(height: BrandSpacing.sm),
+          Text(
+            'Score: ${_livenessVm.result!.score}',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: scheme.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   Widget _buildBiometricContent(
@@ -439,6 +678,124 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     );
   }
 
+  Widget _buildNationalIdContent(
+    ThemeData theme,
+    ColorScheme scheme,
+    _OnboardingStep step,
+  ) {
+    final status = _faydaVm.status;
+    final isCompleted = status == FaydaKycStatus.completed;
+    final isFailed = status == FaydaKycStatus.failed;
+
+    final iconData = isCompleted
+        ? Icons.verified_rounded
+        : isFailed
+            ? Icons.error_outline_rounded
+            : step.icon;
+    final iconColor = isCompleted
+        ? scheme.onPrimaryContainer
+        : isFailed
+            ? scheme.onErrorContainer
+            : scheme.onPrimaryContainer;
+    final bgColor = isCompleted
+        ? scheme.primaryContainer
+        : isFailed
+            ? scheme.errorContainer
+            : scheme.primaryContainer.withValues(
+                alpha: scheme.brightness == Brightness.dark ? 0.35 : 0.55,
+              );
+
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Center(
+          child: DecoratedBox(
+            decoration: BoxDecoration(shape: BoxShape.circle, color: bgColor),
+            child: Padding(
+              padding: EdgeInsets.all(BrandSpacing.lg + BrandSpacing.sm),
+              child: Icon(iconData, size: 56, color: iconColor),
+            ),
+          ),
+        ),
+        SizedBox(height: BrandSpacing.sectionLo),
+        Text(
+          isCompleted
+              ? 'Identity verified'
+              : isFailed
+                  ? 'Verification failed'
+                  : step.title,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.headlineSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.35,
+            height: 1.25,
+          ),
+        ),
+        SizedBox(height: BrandSpacing.md),
+        Text(
+          isCompleted
+              ? 'Your Fayda national ID has been verified and stored securely on your device.'
+              : isFailed
+                  ? (_faydaVm.errorMessage ?? 'Verification failed. Tap "Try again".')
+                  : step.body,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: scheme.onSurfaceVariant,
+            height: 1.5,
+          ),
+        ),
+        if (isCompleted && _faydaVm.userInfo != null) ...[
+          SizedBox(height: BrandSpacing.lg),
+          Container(
+            padding: EdgeInsets.all(BrandSpacing.md),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.45),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _infoRow(theme, scheme, Icons.person_rounded,
+                    _faydaVm.userInfo!.nameEn),
+                _infoRow(theme, scheme, Icons.cake_rounded,
+                    _faydaVm.userInfo!.birthdate),
+                _infoRow(theme, scheme, Icons.location_on_rounded,
+                    _faydaVm.userInfo!.addressEn),
+                _infoRow(theme, scheme, Icons.phone_rounded,
+                    _faydaVm.userInfo!.phoneNumber),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _infoRow(
+      ThemeData theme, ColorScheme scheme, IconData icon, String value) {
+    if (value.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.only(bottom: BrandSpacing.xs),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: scheme.primary),
+          SizedBox(width: BrandSpacing.sm),
+          Expanded(
+            child: Text(
+              value,
+              style: theme.textTheme.bodyMedium,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildStepContent(
     ThemeData theme,
     ColorScheme scheme,
@@ -485,6 +842,10 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     switch (step.kind) {
       case _OnboardingStepKind.biometrics:
         return _buildBiometricContent(theme, scheme, step);
+      case _OnboardingStepKind.liveness:
+        return _buildLivenessContent(theme, scheme, step, iconBlock, titleText, bodyText);
+      case _OnboardingStepKind.nationalId:
+        return _buildNationalIdContent(theme, scheme, step);
       case _OnboardingStepKind.password:
         return Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -625,6 +986,39 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
             ],
           ],
         );
+      case _OnboardingStepKind.complete:
+        return Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            iconBlock,
+            SizedBox(height: BrandSpacing.sectionLo),
+            titleText,
+            SizedBox(height: BrandSpacing.md),
+            bodyText,
+            if (_registrationVm.status == RegistrationStatus.loading) ...[
+              SizedBox(height: BrandSpacing.lg),
+              const Center(child: CircularProgressIndicator()),
+              SizedBox(height: BrandSpacing.sm),
+              Text(
+                'Creating your account…',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (_registrationVm.status == RegistrationStatus.error) ...[
+              SizedBox(height: BrandSpacing.md),
+              Text(
+                _registrationVm.errorMessage ?? 'Registration failed.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(color: scheme.error),
+              ),
+            ],
+          ],
+        );
       default:
         return Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -728,7 +1122,12 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
               FilledButton(
                 onPressed: _biometricState == _BiometricState.authenticating ||
                         _phoneVm.status == OtpStatus.sendingOtp ||
-                        _phoneVm.status == OtpStatus.verifying
+                        _phoneVm.status == OtpStatus.verifying ||
+                        _faydaVm.status == FaydaKycStatus.initiating ||
+                        _faydaVm.status == FaydaKycStatus.waitingForAuth ||
+                        _faydaVm.status == FaydaKycStatus.polling ||
+                        _livenessVm.status == LivenessStatus.running ||
+                        _registrationVm.status == RegistrationStatus.loading
                     ? null
                     : _primaryPressed,
                 style: FilledButton.styleFrom(
@@ -753,6 +1152,26 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                   ),
                 ),
               ),
+              // Skip button — only shown on liveness step when not yet passed
+              if (_kind == _OnboardingStepKind.liveness &&
+                  _livenessVm.status != LivenessStatus.passed &&
+                  _livenessVm.status != LivenessStatus.skipped &&
+                  _livenessVm.status != LivenessStatus.running) ...[
+                SizedBox(height: BrandSpacing.sm),
+                TextButton(
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    _livenessVm.skip();
+                    setState(() => _index++);
+                  },
+                  child: Text(
+                    'Skip for now',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

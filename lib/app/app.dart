@@ -4,6 +4,7 @@ import '../features/auth/onboarding_flow.dart';
 import '../features/auth/sign_in_flow.dart';
 import '../features/splash/splash_screen.dart';
 import '../theme/app_theme.dart';
+import '../core/services/user_provider.dart';
 import 'app_scroll_behavior.dart';
 import 'app_settings.dart';
 import 'system_ui_style.dart';
@@ -24,6 +25,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     applySystemUiForBrightness(_resolveBrightness());
+    UserProvider.instance.load();
   }
 
   @override
