@@ -1,0 +1,58 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start Android Emulator",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "-lc",
+        "set -e; SDK=\"${ANDROID_HOME:-$HOME/Android/Sdk}\"; EMU=\"$SDK/emulator/emulator\"; mkdir -p \"$HOME/.android\"; LOG=\"$HOME/.android/emulator-launch.log\"; echo \"$(date -Iseconds) launching flutter_api36\" >>\"$LOG\"; nohup \"$EMU\" -avd flutter_api36 </dev/null >>\"$LOG\" 2>&1 & disown || true; echo \"Detached emulator start. Tail log: $LOG\""
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "showReuseMessage": false,
+        "clear": false
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Start Android Emulator (cold boot, no snapshot)",
+      "type": "shell",
+      "command": "bash",
+      "args": [
+        "-lc",
+        "set -e; SDK=\"${ANDROID_HOME:-$HOME/Android/Sdk}\"; EMU=\"$SDK/emulator/emulator\"; mkdir -p \"$HOME/.android\"; LOG=\"$HOME/.android/emulator-launch.log\"; echo \"$(date -Iseconds) cold-boot flutter_api36\" >>\"$LOG\"; nohup \"$EMU\" -avd flutter_api36 -no-snapshot-load </dev/null >>\"$LOG\" 2>&1 & disown || true; echo \"Detached cold boot. Tail log: $LOG\""
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "echo": true,
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated",
+        "showReuseMessage": false,
+        "clear": false
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "List Flutter Emulators",
+      "type": "shell",
+      "command": "flutter",
+      "args": ["emulators"],
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    }
+  ]
+}
