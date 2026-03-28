@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
@@ -10,8 +12,11 @@ import 'viewmodel/liveness_viewmodel.dart';
 import 'viewmodel/registration_viewmodel.dart';
 import 'fayda_webview_page.dart';
 import 'liveness_webview_page.dart';
+import '../../core/network/wallet_api_client.dart';
 import '../../core/services/user_provider.dart';
 import '../../core/services/user_storage_service.dart';
+import 'widgets/password_field.dart';
+import 'widgets/ethiopia_phone_field.dart';
 
 /// Multi-step onboarding: welcome → biometrics → liveness → password → phone → complete.
 class OnboardingFlow extends StatefulWidget {
@@ -101,7 +106,6 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   ];
 
   final _auth = LocalAuthentication();
-  final _passwordKey = GlobalKey<FormState>();
   final _phoneKey = GlobalKey<FormState>();
   final _passwordController = TextEditingController();
   final _phoneController = TextEditingController();
@@ -120,6 +124,11 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   // Stores the password from the password step for use in registration
   String _savedPassword = '';
 
+  // OTP resend cooldown
+  static const _resendCooldown = 30;
+  int _resendSecondsLeft = 0;
+  Timer? _resendTimer;
+
   @override
   void initState() {
     super.initState();
@@ -130,7 +139,16 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   }
 
   void _onVmChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // Start cooldown the moment OTP is sent for the first time
+    if (_phoneVm.status == OtpStatus.otpSent && _resendSecondsLeft == 0) {
+      _startResendCooldown();
+    }
+    // Clear OTP input when wrong code entered
+    if (_phoneVm.status == OtpStatus.error && _otpController.text.isNotEmpty) {
+      _otpController.clear();
+    }
+    setState(() {});
   }
 
   @override
@@ -146,12 +164,56 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     _passwordController.dispose();
     _phoneController.dispose();
     _otpController.dispose();
+    _resendTimer?.cancel();
     super.dispose();
+  }
+
+  void _startResendCooldown() {
+    _resendTimer?.cancel();
+    setState(() => _resendSecondsLeft = _resendCooldown);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) { t.cancel(); return; }
+      setState(() {
+        _resendSecondsLeft--;
+        if (_resendSecondsLeft <= 0) t.cancel();
+      });
+    });
+  }
+
+  void _resendOtp() {
+    _otpController.clear();
+    _phoneVm.sendOtp(EthiopiaPhoneField.normalize(_phoneController.text));
+    _startResendCooldown();
   }
 
   bool get _isLast => _index >= _steps.length - 1;
 
   _OnboardingStepKind get _kind => _steps[_index].kind;
+
+  Future<void> _autoSignIn(String userId, String password) async {
+    try {
+      debugPrint('[Onboarding] _autoSignIn for userId=$userId');
+      final dio = WalletApiClient.instance.dio;
+      final response = await dio.post<dynamic>(
+        '/v1/auth/sso/token',
+        data: {'username': userId, 'password': password},
+      );
+      final data = response.data;
+      if (data is Map) {
+        final token = data['access_token'] as String? ??
+            data['token'] as String? ??
+            data['jwt'] as String?;
+        if (token != null) {
+          WalletApiClient.instance.setToken(token);
+          await UserStorageService.instance.saveAccessToken(token);
+          debugPrint('[Onboarding] auto sign-in token saved');
+        }
+      }
+    } catch (e) {
+      // Non-fatal — user can still use the app, token will be set on next sign-in
+      debugPrint('[Onboarding] _autoSignIn failed (non-fatal): $e');
+    }
+  }
 
   void _goToMain() {
     // Sync Fayda user info into the global provider before navigating
@@ -264,8 +326,11 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       // Other codes (e.g. LockedOut, PasscodeNotSet) = retry-able
       final isUnavailable = code == 'NotAvailable' ||
           code == 'NotEnrolled' ||
-          msg.contains('channel') ||
-          msg.contains('Pigeon');
+          code == 'PasscodeNotSet' ||
+          code == 'no_fragment_activity' ||
+          msg.toLowerCase().contains('channel') ||
+          msg.toLowerCase().contains('pigeon') ||
+          msg.toLowerCase().contains('missingplugin');
       setState(() {
         _biometricState =
             isUnavailable ? _BiometricState.unavailable : _BiometricState.failed;
@@ -321,7 +386,7 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     }
 
     if (_kind == _OnboardingStepKind.password) {
-      if (!(_passwordKey.currentState?.validate() ?? false)) {
+      if (!PasswordField.isValid(_passwordController.text)) {
         HapticFeedback.selectionClick();
         return;
       }
@@ -340,26 +405,26 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
 
       if (vm.status == OtpStatus.idle || vm.status == OtpStatus.error) {
         // Validate phone field first
-        if (!(_phoneKey.currentState?.validate() ?? false)) {
+        if (!EthiopiaPhoneField.isValid(_phoneController.text)) {
           HapticFeedback.selectionClick();
           return;
         }
         // If OTP not yet sent, send it
         if (vm.status == OtpStatus.idle ||
             (vm.status == OtpStatus.error && _otpController.text.isEmpty)) {
-          vm.sendOtp(_phoneController.text.trim());
+          vm.sendOtp(EthiopiaPhoneField.normalize(_phoneController.text));
           return;
         }
       }
 
       // OTP sent — verify
       if (vm.status == OtpStatus.otpSent || vm.status == OtpStatus.error) {
-        if (!(_phoneKey.currentState?.validate() ?? false)) {
+        if (_otpController.text.trim().length < 4) {
           HapticFeedback.selectionClick();
           return;
         }
         vm.verifyOtp(
-          _phoneController.text.trim(),
+          EthiopiaPhoneField.normalize(_phoneController.text),
           _otpController.text.trim(),
         );
         return;
@@ -419,13 +484,30 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       ).then((_) async {
         if (!mounted) return;
         if (_registrationVm.status == RegistrationStatus.success) {
-          final userId = _registrationVm.user?.id;
-          if (userId != null && userId.isNotEmpty) {
-            await UserStorageService.instance.saveRegisteredUserId(userId);
+          final user = _registrationVm.user;
+          // Use keycloak_sub as the SSO username; fall back to id if absent
+          final ssoUsername = (user?.keycloakSub.isNotEmpty == true)
+              ? user!.keycloakSub
+              : user?.id ?? '';
+          if (ssoUsername.isNotEmpty) {
+            await UserStorageService.instance.saveRegisteredUserId(ssoUsername);
           }
-          final phone = _phoneController.text.trim();
+          // Save the wallet's own id separately for display (card, profile)
+          final walletId = user?.id ?? '';
+          if (walletId.isNotEmpty) {
+            await UserStorageService.instance.saveWalletId(walletId);
+          }
+          final phone = EthiopiaPhoneField.normalize(_phoneController.text.trim());
           if (phone.isNotEmpty) {
             await UserStorageService.instance.saveRegisteredPhone(phone);
+          }
+          // Save password to secure storage for auto sign-in (encrypted)
+          if (_savedPassword.isNotEmpty) {
+            await UserStorageService.instance.saveCredentialPassword(_savedPassword);
+          }
+          // Auto sign-in so the token is available immediately after registration
+          if (ssoUsername.isNotEmpty) {
+            await _autoSignIn(ssoUsername, _savedPassword);
           }
           HapticFeedback.mediumImpact();
           _goToMain();
@@ -857,22 +939,9 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
             SizedBox(height: BrandSpacing.md),
             bodyText,
             SizedBox(height: BrandSpacing.lg),
-            Form(
-              key: _passwordKey,
-              child: TextFormField(
-                key: const ValueKey('onboarding_password'),
-                controller: _passwordController,
-                obscureText: true,
-                autocorrect: false,
-                textInputAction: TextInputAction.done,
-                decoration: _inputDecoration(theme, scheme, 'Password'),
-                validator: (v) {
-                  if (v == null || v.length < 8) {
-                    return 'Use at least 8 characters';
-                  }
-                  return null;
-                },
-              ),
+            PasswordField(
+              controller: _passwordController,
+              labelText: 'Password',
             ),
           ],
         );
@@ -916,25 +985,9 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextFormField(
-                    key: const ValueKey('onboarding_phone'),
+                  EthiopiaPhoneField(
                     controller: _phoneController,
                     enabled: !otpSent,
-                    keyboardType: TextInputType.phone,
-                    autocorrect: false,
-                    textInputAction: TextInputAction.next,
-                    decoration: _inputDecoration(
-                      theme,
-                      scheme,
-                      'Mobile number',
-                      hint: '+251 9…',
-                    ),
-                    validator: (v) {
-                      if (v == null || v.trim().length < 9) {
-                        return 'Enter a valid phone number';
-                      }
-                      return null;
-                    },
                   ),
                   if (otpSent) ...[
                     SizedBox(height: BrandSpacing.md),
@@ -974,7 +1027,8 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                 ),
               ),
             ],
-            if (_phoneVm.status == OtpStatus.otpSent) ...[
+            if (_phoneVm.status == OtpStatus.otpSent ||
+                (_phoneVm.status == OtpStatus.error && _otpController.text.isEmpty)) ...[
               SizedBox(height: BrandSpacing.sm),
               Text(
                 'Code sent to ${_phoneController.text.trim()}',
@@ -982,6 +1036,44 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.primary,
                 ),
+              ),
+            ],
+            if (_resendSecondsLeft > 0 ||
+                _phoneVm.status == OtpStatus.otpSent ||
+                _phoneVm.status == OtpStatus.verifying ||
+                _phoneVm.status == OtpStatus.verified ||
+                _phoneVm.status == OtpStatus.error) ...[
+              SizedBox(height: BrandSpacing.sm),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    "Didn't receive a code? ",
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  _resendSecondsLeft > 0
+                      ? Text(
+                          'Resend in ${_resendSecondsLeft}s',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        )
+                      : GestureDetector(
+                          onTap: _resendOtp,
+                          child: Text(
+                            'Resend',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w700,
+                              decoration: TextDecoration.underline,
+                              decorationColor: scheme.primary,
+                            ),
+                          ),
+                        ),
+                ],
               ),
             ],
           ],

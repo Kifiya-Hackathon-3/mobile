@@ -28,7 +28,7 @@ class _AhaduCardState extends State<AhaduCard> {
   }
 
   Future<void> _loadId() async {
-    final id = await UserStorageService.instance.loadRegisteredUserId();
+    final id = await UserStorageService.instance.loadWalletId();
     if (mounted) setState(() => _ahaduId = id);
   }
 
@@ -68,7 +68,7 @@ class _AhaduCardState extends State<AhaduCard> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(22),
         child: AspectRatio(
-          aspectRatio: 1.42,
+          aspectRatio: 1.85,
           child: Stack(
             fit: StackFit.expand,
             children: [

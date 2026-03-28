@@ -68,9 +68,53 @@ class _LivenessWebViewPageState extends State<LivenessWebViewPage> {
   }
 
   Future<void> _requestCameraPermission() async {
-    final status = await Permission.camera.request();
-    debugPrint('[LivenessWebView] camera permission: $status');
-    if (mounted) setState(() => _cameraGranted = status.isGranted);
+    // Request camera + microphone together (some liveness SDKs need both).
+    // On Android 13+ these are separate runtime permissions.
+    final results = await [
+      Permission.camera,
+      Permission.microphone,
+    ].request();
+
+    final camStatus = results[Permission.camera]!;
+    final micStatus = results[Permission.microphone]!;
+    debugPrint('[LivenessWebView] camera=$camStatus  microphone=$micStatus');
+
+    if (!mounted) return;
+
+    if (camStatus.isPermanentlyDenied || micStatus.isPermanentlyDenied) {
+      // User ticked "Don't ask again" — send them to app settings
+      _showPermissionSettingsDialog();
+      return;
+    }
+
+    setState(() => _cameraGranted = camStatus.isGranted);
+  }
+
+  void _showPermissionSettingsDialog() {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Camera permission required'),
+        content: const Text(
+          'Camera access was permanently denied. '
+          'Please open Settings and allow camera permission for this app.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await openAppSettings();
+            },
+            child: const Text('Open Settings'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _setupDeepLinks() {

@@ -44,6 +44,13 @@ class _MainAppScreenState extends State<MainAppScreen> {
   }
 }
 
+String _timeGreeting() {
+  final hour = DateTime.now().hour;
+  if (hour < 12) return 'Good morning,';
+  if (hour < 17) return 'Good afternoon,';
+  return 'Good evening,';
+}
+
 class _WalletAppBar extends StatelessWidget implements PreferredSizeWidget {
   const _WalletAppBar({required this.selectedIndex, required this.tabTitles});
 
@@ -80,7 +87,7 @@ class _WalletAppBar extends StatelessWidget implements PreferredSizeWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Welcome back,',
+                      _timeGreeting(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.titleLarge?.copyWith(
@@ -116,6 +123,21 @@ class _WalletAppBar extends StatelessWidget implements PreferredSizeWidget {
               overflow: TextOverflow.ellipsis,
             ),
       actions: [
+        IconButton(
+          tooltip: 'Notifications',
+          onPressed: () {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+              const SnackBar(
+                behavior: SnackBarBehavior.floating,
+                content: Text('No new notifications'),
+              ),
+            );
+          },
+          icon: Icon(
+            Icons.notifications_outlined,
+            color: scheme.onSurface.withValues(alpha: 0.92),
+          ),
+        ),
         Padding(
           padding: const EdgeInsets.only(right: BrandSpacing.md),
           child: IconButton(

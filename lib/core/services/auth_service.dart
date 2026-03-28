@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../network/wallet_api_client.dart';
+import 'user_storage_service.dart';
 
 const _keyAccessToken = 'access_token';
 const _keyRefreshToken = 'refresh_token';
@@ -14,7 +16,7 @@ class AuthService {
   static const _clientId = 'wallet-app';
   static const _redirectUri = 'myapp://auth/callback';
   // The wallet API exposes its own SSO endpoint which wraps Keycloak
-  static const _issuer = '$kWalletApiBase/v1/auth/sso';
+  static const _issuer = '$kWalletApiBase/v1/auth/sso/token';
   static const _scopes = ['openid', 'profile', 'email'];
 
   final _appAuth = const FlutterAppAuth();
@@ -53,7 +55,11 @@ class AuthService {
 
   /// Load saved token from secure storage (called on app start).
   Future<void> loadSavedToken() async {
-    _accessToken = await _storage.read(key: _keyAccessToken);
+    debugPrint('[AuthService] loadSavedToken called');
+    // Prefer the token saved by sign-in flow; fall back to PKCE token
+    _accessToken = await UserStorageService.instance.loadAccessToken()
+        ?? await _storage.read(key: _keyAccessToken);
+    debugPrint('[AuthService] token loaded: ${_accessToken == null ? "null" : "${_accessToken!.substring(0, _accessToken!.length.clamp(0, 20))}…"}');
     if (_accessToken != null) {
       WalletApiClient.instance.setToken(_accessToken!);
     }

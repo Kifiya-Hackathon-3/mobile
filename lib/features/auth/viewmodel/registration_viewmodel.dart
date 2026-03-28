@@ -29,19 +29,9 @@ class RegistrationViewModel extends ChangeNotifier {
       _status = RegistrationStatus.success;
     } catch (e) {
       _status = RegistrationStatus.error;
-      _errorMessage = _parseError(e.toString());
+      _errorMessage = RegistrationRepository.friendlyError(e);
     }
     notifyListeners();
-  }
-
-  String _parseError(String raw) {
-    if (raw.contains('409')) return 'This account is already registered.';
-    if (raw.contains('400')) return 'Invalid registration details.';
-    if (raw.contains('401')) return 'Authentication required. Please sign in.';
-    if (raw.contains('SocketException') || raw.contains('Connection')) {
-      return 'Could not reach the server. Check your connection.';
-    }
-    return raw.replaceFirst('Exception: ', '');
   }
 
   void reset() {

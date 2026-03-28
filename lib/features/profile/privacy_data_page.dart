@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../settings/widgets/settings_section.dart';
+import '../vault/export_import_page.dart';
 import '../../theme/brand_spacing.dart';
 
 /// Privacy policy entry points, data portability, and account data controls.
@@ -142,7 +143,14 @@ class PrivacyDataPage extends StatelessWidget {
                     Icons.chevron_right_rounded,
                     color: scheme.onSurfaceVariant.withValues(alpha: 0.65),
                   ),
-                  onTap: () => _comingSoon(context, 'Download my data'),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ExportImportPage(),
+                      ),
+                    );
+                  },
                 ),
                 Divider(
                   height: 1,

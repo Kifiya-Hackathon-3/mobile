@@ -8,8 +8,11 @@ class UserStorageService {
   static final instance = UserStorageService._();
 
   static const _keyUserInfo = 'fayda_user_info';
-  static const _keyRegisteredUserId = 'registered_user_id';
+  static const _keyRegisteredUserId = 'registered_user_id'; // keycloak_sub — used for SSO login
+  static const _keyWalletId = 'wallet_id'; // registration id — displayed on card
   static const _keyRegisteredPhone = 'registered_phone';
+  static const _keyAccessToken = 'access_token';
+  static const _keyCredentialPassword = 'credential_password';
 
   final _storage = const FlutterSecureStorage(
     aOptions: AndroidOptions(encryptedSharedPreferences: true),
@@ -43,12 +46,36 @@ class UserStorageService {
     return _storage.read(key: _keyRegisteredUserId);
   }
 
+  Future<void> saveWalletId(String id) async {
+    await _storage.write(key: _keyWalletId, value: id);
+  }
+
+  Future<String?> loadWalletId() async {
+    return _storage.read(key: _keyWalletId);
+  }
+
   Future<void> saveRegisteredPhone(String phone) async {
     await _storage.write(key: _keyRegisteredPhone, value: phone);
   }
 
   Future<String?> loadRegisteredPhone() async {
     return _storage.read(key: _keyRegisteredPhone);
+  }
+
+  Future<void> saveCredentialPassword(String password) async {
+    await _storage.write(key: _keyCredentialPassword, value: password);
+  }
+
+  Future<String?> loadCredentialPassword() async {
+    return _storage.read(key: _keyCredentialPassword);
+  }
+
+  Future<void> saveAccessToken(String token) async {
+    await _storage.write(key: _keyAccessToken, value: token);
+  }
+
+  Future<String?> loadAccessToken() async {
+    return _storage.read(key: _keyAccessToken);
   }
 
   Future<void> clearAll() async {
